@@ -6,6 +6,24 @@
   <meta name="theme-color" content="#0b0b10" />
   <title>Ohabbi — VFX on your phone</title>
   <link rel="stylesheet" href="style.css" />
+  <script>
+    // surface any load/runtime error on the start screen instead of failing silently
+    window.__ohabbiErr = function (msg) {
+      var el = document.getElementById('start-msg');
+      if (el) el.textContent = 'Error: ' + msg;
+      var st = document.getElementById('status');
+      if (st && !document.getElementById('studio').classList.contains('hidden')) { st.textContent = 'Error: ' + msg; st.classList.remove('hidden'); }
+    };
+    addEventListener('error', function (e) {
+      window.__ohabbiErr((e.message || 'unknown') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+    });
+    addEventListener('unhandledrejection', function (e) {
+      var r = e.reason; window.__ohabbiErr(String((r && (r.message || r.name)) || r));
+    });
+    setTimeout(function () {
+      if (!window.__ohabbiReady) window.__ohabbiErr('the app did not finish loading. Check your connection and reload.');
+    }, 12000);
+  </script>
   <script type="importmap">
   {
     "imports": {

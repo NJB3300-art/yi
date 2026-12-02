@@ -16,6 +16,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
 
 const $ = (id) => document.getElementById(id);
+const inClaudePreview = (() => { try { return window.self !== window.top; } catch { return true; } })();
 const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
 
 // ---------------------------------------------------------------- state
@@ -234,16 +235,21 @@ function updatePerson() {
 }
 
 // ---------------------------------------------------------------- camera / webcam
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('Camera timed out'), { name: 'TimeoutError' })), ms))]);
+}
+
 async function startCamera() {
   state.stream?.getTracks().forEach((t) => t.stop());
-  const stream = await navigator.mediaDevices.getUserMedia({
+  const ms = inClaudePreview ? 3500 : 15000;
+  const stream = await withTimeout(navigator.mediaDevices.getUserMedia({
     video: { facingMode: state.facing, width: { ideal: 1280 }, height: { ideal: 720 } },
     audio: true,
-  }).catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: state.facing }, audio: false }));
+  }), ms).catch((e) => (e.name === 'TimeoutError' ? Promise.reject(e) : withTimeout(navigator.mediaDevices.getUserMedia({ video: { facingMode: state.facing }, audio: false }), ms)));
   video.removeAttribute('src');
   state.stream = stream;
   video.srcObject = new MediaStream(stream.getVideoTracks());
-  await video.play();
+  await video.play().catch(() => {});
   await new Promise((r) => (video.videoWidth ? r() : video.addEventListener('loadedmetadata', r, { once: true })));
   videoAspect = video.videoWidth / video.videoHeight;
   personMat.uniforms.flipX.value = $('p-mirror').checked ? 1 : 0;
@@ -593,13 +599,13 @@ function status(text, ms) {
   if (ms) statusTimer = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
-const inClaudePreview = (() => { try { return window.self !== window.top; } catch { return true; } })();
 
 function cameraHelp(err) {
   const name = err?.name || '';
   if (!window.isSecureContext) return 'The camera only works over https:// or localhost.';
   if (!navigator.mediaDevices?.getUserMedia) return 'This browser has no camera access.';
   if (inClaudePreview) return 'This preview runs inside Claude, which blocks the camera. Open the real site (njb3300-art.github.io/yi), or use a video file below.';
+  if (name === 'TimeoutError') return 'The camera did not respond. Close other apps using it and try again, or use a video file.';
   if (name === 'NotAllowedError') return 'Camera permission was blocked. Allow it for this site in your browser settings, then try again.';
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found. Try the other camera option, or use a video file.';
   if (name === 'NotReadableError') return 'Another app is using the camera. Close it and try again.';
@@ -612,13 +618,13 @@ async function openStudio(mode) {
   $('studio').classList.remove('hidden');
   resize();
   setMode(mode);
-  await loadDefaultScene();
+  try { await loadDefaultScene(); } catch (e) { console.error(e); status('City failed to build: ' + e.message, 10000); }
   if (mode === 'chroma') setTimeout(autoPickKey, 800);
 }
 
 async function enterStudio(mode) {
   pendingMode = mode;
-  $('start-msg').textContent = '';
+  $('start-msg').textContent = 'Starting camera…';
   $('start-video').classList.add('hidden');
   $('start-skip').classList.add('hidden');
   state.facing = $('start-facing').value;
@@ -626,6 +632,7 @@ async function enterStudio(mode) {
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera API');
     await startCamera();
+    $('start-msg').textContent = '';
   } catch (e) {
     console.warn('Camera failed', e);
     $('start-msg').textContent = cameraHelp(e);
@@ -726,3 +733,4 @@ renderer.setAnimationLoop(() => {
 });
 
 resize();
+window.__ohabbiReady = true;
