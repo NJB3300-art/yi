@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { buildCity } from './city.js';
 
 const MP_VERSION = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/vision_bundle.mjs`;
@@ -34,78 +35,20 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 5000);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 3000);
 camera.rotation.order = 'YXZ';
 
 const hemi = new THREE.HemisphereLight(0xcfd8ff, 0x2a2238, 1.2);
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(6, 12, 4);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20 });
-scene.add(hemi, sun);
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0005;
+Object.assign(sun.shadow.camera, { left: -120, right: 120, top: 120, bottom: -120, near: 1, far: 900 });
+const SUN_OFFSET = new THREE.Vector3(180, 320, 120);
+scene.add(hemi, sun, sun.target);
 
 let environment = null; // currently loaded world (default or imported)
-
-function buildDefaultScene() {
-  const g = new THREE.Group();
-  g.name = 'default';
-
-  // grid floor texture
-  const c = document.createElement('canvas');
-  c.width = c.height = 512;
-  const x = c.getContext('2d');
-  x.fillStyle = '#15131f'; x.fillRect(0, 0, 512, 512);
-  x.strokeStyle = '#3b2f7a'; x.lineWidth = 4; x.strokeRect(0, 0, 512, 512);
-  x.strokeStyle = '#261f4d'; x.lineWidth = 2;
-  for (let i = 128; i < 512; i += 128) {
-    x.beginPath(); x.moveTo(i, 0); x.lineTo(i, 512); x.moveTo(0, i); x.lineTo(512, i); x.stroke();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(60, 60);
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }));
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  g.add(floor);
-
-  // neon arches + pillars
-  const neon = [0x7c5cff, 0x5ee7ff, 0xff4fa3];
-  for (let i = 0; i < 6; i++) {
-    const arch = new THREE.Mesh(
-      new THREE.TorusGeometry(4.5, 0.08, 12, 64, Math.PI),
-      new THREE.MeshStandardMaterial({ color: 0x000000, emissive: neon[i % 3], emissiveIntensity: 2.5 })
-    );
-    arch.position.set(0, 0, -6 - i * 6);
-    g.add(arch);
-  }
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x2c2840, roughness: 0.4, metalness: 0.3 });
-  for (let i = 0; i < 14; i++) {
-    const h = 2 + Math.random() * 7;
-    const p = new THREE.Mesh(new THREE.BoxGeometry(1.2, h, 1.2), pillarMat);
-    const side = i % 2 ? 1 : -1;
-    p.position.set(side * (8 + Math.random() * 10), h / 2, -Math.random() * 40 + 6);
-    p.castShadow = p.receiveShadow = true;
-    g.add(p);
-  }
-  return g;
-}
-
-function setSkyGradient() {
-  const c = document.createElement('canvas');
-  c.width = 2; c.height = 256;
-  const x = c.getContext('2d');
-  const grd = x.createLinearGradient(0, 0, 0, 256);
-  grd.addColorStop(0, '#05040c'); grd.addColorStop(0.55, '#1c1640'); grd.addColorStop(1, '#3a2a6e');
-  x.fillStyle = grd; x.fillRect(0, 0, 2, 256);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  scene.background = t;
-  scene.environment = null;
-  scene.fog = new THREE.Fog(0x1c1640, 30, 140);
-}
 
 function setEnvironment(obj) {
   if (environment) {
@@ -119,10 +62,23 @@ function setEnvironment(obj) {
   scene.add(obj);
 }
 
+let cityCache = null;
 function loadDefaultScene() {
-  setSkyGradient();
-  setEnvironment(buildDefaultScene());
-  resetView();
+  status('Building the city…');
+  // let the status paint before the heavy build
+  return new Promise((r) => setTimeout(r, 30)).then(() => {
+    const city = buildCity(renderer);
+    cityCache = city;
+    scene.background = city.background;
+    scene.environment = city.environment;
+    scene.fog = city.fog;
+    placement.x = city.spawn.x; placement.z = city.spawn.z;
+    $('p-x').value = placement.x; $('p-z').value = placement.z;
+    updatePerson();
+    setEnvironment(city.group);
+    resetView();
+    status('', 0);
+  });
 }
 
 // ---------------------------------------------------------------- the person (cutout)
@@ -229,7 +185,6 @@ async function startCamera() {
     video: { facingMode: state.facing, width: { ideal: 1280 }, height: { ideal: 720 } },
     audio: true,
   }).catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: state.facing }, audio: false }));
-  cancelAnimationFrame(demoRAF);
   video.removeAttribute('src');
   state.stream = stream;
   video.srcObject = new MediaStream(stream.getVideoTracks());
@@ -241,49 +196,9 @@ async function startCamera() {
   updatePerson();
 }
 
-// fallback sources: a drawn green-screen performer, or a video file
-let demoRAF = 0;
-function demoStream() {
-  const c = document.createElement('canvas');
-  c.width = 360; c.height = 640;
-  const x = c.getContext('2d');
-  const limb = (x1, y1, x2, y2, w, col) => {
-    x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round';
-    x.beginPath(); x.moveTo(x1, y1); x.lineTo(x2, y2); x.stroke();
-  };
-  const draw = (t) => {
-    t /= 1000;
-    const g = x.createLinearGradient(0, 0, 0, 640);
-    g.addColorStop(0, '#08b84a'); g.addColorStop(1, '#00a33c');
-    x.fillStyle = g; x.fillRect(0, 0, 360, 640);
-    const sway = Math.sin(t * 1.6) * 6, cx = 180 + sway;
-    const step = Math.sin(t * 3.2);
-    limb(cx - 18, 400, cx - 26 - step * 10, 628, 30, '#23232e');          // legs
-    limb(cx + 18, 400, cx + 26 + step * 10, 628, 30, '#23232e');
-    x.fillStyle = '#4f6df5';                                                // shirt
-    x.beginPath(); x.roundRect(cx - 52, 200, 104, 215, 26); x.fill();
-    const wave = Math.sin(t * 6) * 0.6;                                     // waving arm
-    const ex = cx + 70, ey = 230 - 50;
-    limb(cx + 44, 220, ex, ey, 24, '#4f6df5');
-    limb(ex, ey, ex + Math.sin(wave) * 60, ey - Math.cos(wave) * 60, 20, '#e0a97f');
-    limb(cx - 44, 220, cx - 62, 330 + Math.sin(t * 1.6) * 8, 24, '#4f6df5');  // other arm
-    limb(cx - 62, 330, cx - 66, 400, 20, '#e0a97f');
-    x.fillStyle = '#e0a97f'; x.beginPath(); x.arc(cx, 150, 46, 0, Math.PI * 2); x.fill(); // head
-    x.fillStyle = '#2a1a12'; x.beginPath(); x.arc(cx, 138, 48, Math.PI * 1.05, Math.PI * 1.95); x.fill(); // hair
-    x.fillStyle = '#2a1a12';
-    x.beginPath(); x.arc(cx - 16, 156, 4, 0, 7); x.arc(cx + 16, 156, 4, 0, 7); x.fill();
-    x.strokeStyle = '#2a1a12'; x.lineWidth = 3;
-    x.beginPath(); x.arc(cx, 170, 14, 0.2, Math.PI - 0.2); x.stroke();
-    demoRAF = requestAnimationFrame(draw);
-  };
-  cancelAnimationFrame(demoRAF);
-  demoRAF = requestAnimationFrame(draw);
-  return c.captureStream(30);
-}
-
+// fallback source: a video file
 async function useSource({ stream, file }) {
   state.stream?.getTracks().forEach((t) => t.stop());
-  if (!stream) cancelAnimationFrame(demoRAF);
   state.stream = stream || null;
   if (file) { video.srcObject = null; video.src = URL.createObjectURL(file); video.loop = true; }
   else { video.removeAttribute('src'); video.srcObject = stream; }
@@ -375,7 +290,7 @@ function autoPickKey() {
 const look = { yaw: 0, pitch: 0 };
 const move = { x: 0, z: 0, y: 0 };
 const keys = new Set();
-let speed = 3;
+let speed = 6;
 
 function resetView() {
   camera.position.set(placement.x, placement.y + 1.6, placement.z + 4);
@@ -622,27 +537,49 @@ function status(text, ms) {
   if (ms) statusTimer = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
+const inClaudePreview = (() => { try { return window.self !== window.top; } catch { return true; } })();
+
+function cameraHelp(err) {
+  const name = err?.name || '';
+  if (!window.isSecureContext) return 'The camera only works over https:// or localhost.';
+  if (!navigator.mediaDevices?.getUserMedia) return 'This browser has no camera access.';
+  if (inClaudePreview) return 'This preview runs inside Claude, which blocks the camera. Open the real site (njb3300-art.github.io/yi), or use a video file below.';
+  if (name === 'NotAllowedError') return 'Camera permission was blocked. Allow it for this site in your browser settings, then try again.';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found. Try the other camera option, or use a video file.';
+  if (name === 'NotReadableError') return 'Another app is using the camera. Close it and try again.';
+  return 'Could not start the camera (' + (name || 'unknown error') + ').';
+}
+
+let pendingMode = 'chroma';
+async function openStudio(mode) {
+  $('start').classList.add('hidden');
+  $('studio').classList.remove('hidden');
+  resize();
+  setMode(mode);
+  await loadDefaultScene();
+  if (mode === 'chroma') setTimeout(autoPickKey, 800);
+}
+
 async function enterStudio(mode) {
+  pendingMode = mode;
   $('start-msg').textContent = '';
+  $('start-video').classList.add('hidden');
   state.facing = $('start-facing').value;
   $('p-mirror').checked = state.facing === 'user';
-  let usingDemo = false;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera API');
     await startCamera();
   } catch (e) {
-    console.warn('Camera unavailable, using demo performer', e);
-    await useSource({ stream: demoStream() });
-    usingDemo = true;
+    console.warn('Camera failed', e);
+    $('start-msg').textContent = cameraHelp(e);
+    $('start-video').classList.remove('hidden');
+    return;
   }
-  $('start').classList.add('hidden');
-  $('studio').classList.remove('hidden');
-  loadDefaultScene();
-  setMode(mode);
-  if (mode === 'chroma') setTimeout(autoPickKey, 800);
-  resize();
-  if (usingDemo) status('No camera here, so a demo performer is standing in. Tune → Use a video file for your own clip.', 6000);
+  await openStudio(mode);
 }
+
+$('start-video').onclick = () => { startWithFile = true; $('file-video').click(); };
+let startWithFile = false;
 
 $('btn-green').onclick = () => enterStudio('chroma');
 $('btn-ai').onclick = () => enterStudio('ai');
@@ -681,10 +618,13 @@ $('c-reset').onclick = resetView;
 $('use-video').onclick = () => $('file-video').click();
 $('file-video').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = '';
-  if (f) { await useSource({ file: f }); if (state.mode === 'chroma') setTimeout(autoPickKey, 500); }
+  if (!f) return;
+  await useSource({ file: f });
+  if (startWithFile) { startWithFile = false; await openStudio(pendingMode); }
+  else if (state.mode === 'chroma') setTimeout(autoPickKey, 500);
 };
 $('use-camera').onclick = async () => { try { await startCamera(); } catch { status('Camera is not available here', 2500); } };
-$('scene-default').onclick = loadDefaultScene;
+$('scene-default').onclick = () => loadDefaultScene();
 $('show-preview').onclick = () => video.classList.toggle('preview');
 $('c-flip').onclick = async () => {
   state.facing = state.facing === 'user' ? 'environment' : 'user';
@@ -706,6 +646,8 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (state.mode === 'ai') runSegmentation();
   updateCamera(dt);
+  sun.target.position.set(camera.position.x, 0, camera.position.z);
+  sun.position.copy(sun.target.position).add(SUN_OFFSET);
 
   // turn the cutout toward the camera (around the vertical axis only)
   if (placement.face) {

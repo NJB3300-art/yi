@@ -37,6 +37,7 @@
         </select>
       </label>
       <p id="start-msg" class="msg"></p>
+      <button id="start-video" class="big-btn hidden"><span class="big-title">Use a video file instead</span><span class="big-sub">Pick a clip of yourself from your phone</span></button>
     </div>
   </section>
 
@@ -111,13 +112,13 @@
       <div class="group">
         <h3>Camera</h3>
         <div class="row"><label>Lens (FOV)</label><input id="c-fov" type="range" min="20" max="100" step="1" value="60" /></div>
-        <div class="row"><label>Move speed</label><input id="c-speed" type="range" min="0.5" max="15" step="0.1" value="3" /></div>
+        <div class="row"><label>Move speed</label><input id="c-speed" type="range" min="1" max="60" step="0.5" value="6" /></div>
         <div class="row">
           <button id="c-flip" class="small">Switch phone camera</button>
           <button id="c-reset" class="small">Reset view</button>
         </div>
         <div class="row">
-          <button id="scene-default" class="small">Default scene</button>
+          <button id="scene-default" class="small">NYC scene</button>
           <button id="show-preview" class="small">Show raw camera</button>
         </div>
         <div class="row">
