@@ -26,6 +26,14 @@ function mulberry32(a) {
 }
 
 // ---------- textures
+function texFrom(c, renderer, srgb = true) {
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+
 function canvasTex(w, h, draw, renderer, srgb = true) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -59,86 +67,123 @@ const STYLES = {
   modern:    { wall: '#4a4e53', alt: '#43474c', frame: '#1c1f22', glass: ['#3e5368', '#4a6075', '#33475a'], winW: 0.9, winH: 0.5, sill: false, strip: true },
 };
 
+const LIT = ['#ffd08a', '#ffe1ac', '#ffc46b', '#fff1d6', '#d9e6ff', '#bcd3ff'];
+
 function facadeTexture(style, renderer, seed) {
   const s = STYLES[style];
   const rnd = mulberry32(seed);
-  return canvasTex(512, 448, (x, w, h) => {
-    const bayW = w / 4, flH = h / 4;
-    if (s.curtain) {
-      for (let f = 0; f < 4; f++) for (let b = 0; b < 8; b++) {
+  const w = 512, h = 448;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const e = document.createElement('canvas'); e.width = w; e.height = h;
+  const x = c.getContext('2d'), ex = e.getContext('2d');
+  ex.fillStyle = '#000'; ex.fillRect(0, 0, w, h);
+  const litRate = 0.28 + rnd() * 0.25;
+  const lightWin = (wx, wy, ww, wh, cool) => {
+    if (rnd() > litRate) return;
+    const col = cool ? LIT[4 + ((rnd() * 2) | 0)] : LIT[(rnd() * 4) | 0];
+    const g = ex.createLinearGradient(0, wy, 0, wy + wh);
+    g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0.55)');
+    ex.globalAlpha = 0.55 + rnd() * 0.45;
+    ex.fillStyle = col; ex.fillRect(wx, wy, ww, wh);
+    ex.fillStyle = g; ex.globalAlpha *= 0.5; ex.fillRect(wx, wy, ww, wh);
+    ex.globalAlpha = 1;
+    if (rnd() < 0.35) { ex.fillStyle = 'rgba(0,0,0,0.6)'; ex.fillRect(wx, wy, ww, wh * (0.2 + rnd() * 0.5)); } // blinds
+  };
+  const bayW = w / 4, flH = h / 4;
+  if (s.curtain) {
+    for (let f = 0; f < 4; f++) for (let b = 0; b < 8; b++) {
+      x.fillStyle = s.glass[(rnd() * s.glass.length) | 0];
+      x.fillRect(b * w / 8, f * flH, w / 8, flH);
+      const g = x.createLinearGradient(0, f * flH, 0, (f + 1) * flH);
+      g.addColorStop(0, 'rgba(255,255,255,0.18)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = g; x.fillRect(b * w / 8, f * flH, w / 8, flH);
+      lightWin(b * w / 8, f * flH, w / 8, flH - 16, rnd() < 0.7);
+    }
+    x.fillStyle = s.spandrel; ex.fillStyle = '#000';
+    for (let f = 0; f < 4; f++) { x.fillRect(0, f * flH + flH - 16, w, 16); ex.fillRect(0, f * flH + flH - 16, w, 16); }
+    x.fillStyle = s.frame;
+    for (let b = 0; b <= 8; b++) { x.fillRect(b * w / 8 - 2, 0, 4, h); ex.fillRect(b * w / 8 - 2, 0, 4, h); }
+    for (let f = 0; f <= 4; f++) x.fillRect(0, f * flH - 2, w, 4);
+    return { map: texFrom(c, renderer), emissive: texFrom(e, renderer) };
+  }
+  x.fillStyle = s.wall; x.fillRect(0, 0, w, h);
+  x.globalAlpha = 0.35;
+  for (let y = 0; y < h; y += 6) { x.fillStyle = (y / 6) % 2 ? s.alt : s.wall; x.fillRect(0, y, w, 3); }
+  x.globalAlpha = 1;
+  noise(x, w, h, 18, rnd);
+  if (s.bands) { x.fillStyle = 'rgba(255,255,255,0.12)'; for (let f = 0; f < 4; f++) x.fillRect(0, f * flH + flH - 8, w, 8); }
+  if (s.piers) { x.fillStyle = 'rgba(255,255,255,0.10)'; for (let b = 0; b < 4; b++) x.fillRect(b * bayW - 6, 0, 12, h); }
+  for (let f = 0; f < 4; f++) {
+    if (s.strip) {
+      const wy = f * flH + flH * 0.25, wh = flH * s.winH;
+      x.fillStyle = s.frame; x.fillRect(0, wy - 3, w, wh + 6);
+      for (let b = 0; b < 8; b++) {
         x.fillStyle = s.glass[(rnd() * s.glass.length) | 0];
-        x.fillRect(b * w / 8, f * flH, w / 8, flH);
-        const g = x.createLinearGradient(0, f * flH, 0, (f + 1) * flH);
-        g.addColorStop(0, 'rgba(255,255,255,0.18)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-        x.fillStyle = g; x.fillRect(b * w / 8, f * flH, w / 8, flH);
+        x.fillRect(b * w / 8 + 3, wy, w / 8 - 6, wh);
+        lightWin(b * w / 8 + 3, wy, w / 8 - 6, wh, rnd() < 0.6);
       }
-      x.fillStyle = s.spandrel;
-      for (let f = 0; f < 4; f++) x.fillRect(0, f * flH + flH - 16, w, 16);
-      x.fillStyle = s.frame;
-      for (let b = 0; b <= 8; b++) x.fillRect(b * w / 8 - 2, 0, 4, h);
-      for (let f = 0; f <= 4; f++) x.fillRect(0, f * flH - 2, w, 4);
-      return;
+      continue;
     }
-    // masonry wall with subtle courses
-    x.fillStyle = s.wall; x.fillRect(0, 0, w, h);
-    x.globalAlpha = 0.35;
-    for (let y = 0; y < h; y += 6) { x.fillStyle = (y / 6) % 2 ? s.alt : s.wall; x.fillRect(0, y, w, 3); }
-    x.globalAlpha = 1;
-    noise(x, w, h, 18, rnd);
-    if (s.bands) { x.fillStyle = 'rgba(255,255,255,0.12)'; for (let f = 0; f < 4; f++) x.fillRect(0, f * flH + flH - 8, w, 8); }
-    if (s.piers) { x.fillStyle = 'rgba(255,255,255,0.10)'; for (let b = 0; b < 4; b++) x.fillRect(b * bayW - 6, 0, 12, h); }
-    for (let f = 0; f < 4; f++) {
-      if (s.strip) {
-        const wy = f * flH + flH * 0.25, wh = flH * s.winH;
-        x.fillStyle = s.frame; x.fillRect(0, wy - 3, w, wh + 6);
-        for (let b = 0; b < 8; b++) {
-          x.fillStyle = s.glass[(rnd() * s.glass.length) | 0];
-          x.fillRect(b * w / 8 + 3, wy, w / 8 - 6, wh);
-        }
-        continue;
-      }
-      for (let b = 0; b < 4; b++) {
-        const ww = bayW * s.winW, wh = flH * s.winH;
-        const wx = b * bayW + (bayW - ww) / 2, wy = f * flH + (flH - wh) * 0.45;
-        x.fillStyle = s.frame; x.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
-        x.fillStyle = s.glass[(rnd() * s.glass.length) | 0]; x.fillRect(wx, wy, ww, wh);
-        // reflection + blinds variety
-        const g = x.createLinearGradient(wx, wy, wx + ww, wy + wh);
-        g.addColorStop(0, 'rgba(200,220,255,0.22)'); g.addColorStop(0.5, 'rgba(255,255,255,0)');
-        x.fillStyle = g; x.fillRect(wx, wy, ww, wh);
-        if (rnd() < 0.3) { x.fillStyle = `rgba(230,220,200,${0.4 + rnd() * 0.4})`; x.fillRect(wx, wy, ww, wh * (0.2 + rnd() * 0.5)); }
-        x.fillStyle = s.frame; x.fillRect(wx + ww / 2 - 2, wy, 4, wh); x.fillRect(wx, wy + wh / 2 - 2, ww, 4);
-        if (s.sill) { x.fillStyle = '#d9d0c0'; x.fillRect(wx - 8, wy + wh + 4, ww + 16, 7); }
-      }
+    for (let b = 0; b < 4; b++) {
+      const ww = bayW * s.winW, wh = flH * s.winH;
+      const wx = b * bayW + (bayW - ww) / 2, wy = f * flH + (flH - wh) * 0.45;
+      x.fillStyle = s.frame; x.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
+      x.fillStyle = s.glass[(rnd() * s.glass.length) | 0]; x.fillRect(wx, wy, ww, wh);
+      const g = x.createLinearGradient(wx, wy, wx + ww, wy + wh);
+      g.addColorStop(0, 'rgba(200,220,255,0.22)'); g.addColorStop(0.5, 'rgba(255,255,255,0)');
+      x.fillStyle = g; x.fillRect(wx, wy, ww, wh);
+      lightWin(wx, wy, ww, wh, rnd() < 0.15);
+      x.fillStyle = s.frame; x.fillRect(wx + ww / 2 - 2, wy, 4, wh); x.fillRect(wx, wy + wh / 2 - 2, ww, 4);
+      ex.fillStyle = '#000'; ex.fillRect(wx + ww / 2 - 2, wy, 4, wh); ex.fillRect(wx, wy + wh / 2 - 2, ww, 4);
+      if (s.sill) { x.fillStyle = '#d9d0c0'; x.fillRect(wx - 8, wy + wh + 4, ww + 16, 7); }
     }
-  }, renderer);
+  }
+  return { map: texFrom(c, renderer), emissive: texFrom(e, renderer) };
 }
 
 function storefrontTexture(renderer) {
   const rnd = mulberry32(77);
   const awn = ['#1d5c3a', '#8c1c22', '#1f3d7a', '#222', '#b5651d', '#5b2a6e', '#0f6c74', '#c2a14a'];
-  return canvasTex(1024, 288, (x, w, h) => {
-    x.fillStyle = '#2a2a2c'; x.fillRect(0, 0, w, h);
-    let px = 0;
-    while (px < w) {
-      const sw = 150 + rnd() * 170;
-      const col = awn[(rnd() * awn.length) | 0];
-      // sign band
-      x.fillStyle = col; x.fillRect(px, 0, sw, 56);
-      x.fillStyle = 'rgba(255,255,255,0.85)';
-      for (let i = 0; i < 4 + rnd() * 5; i++) x.fillRect(px + 16 + i * 18, 22, 12, 14);
-      // glass
-      const g = x.createLinearGradient(0, 70, 0, h);
-      g.addColorStop(0, '#5a6a78'); g.addColorStop(0.5, '#2b3540'); g.addColorStop(1, '#1d242b');
-      x.fillStyle = g; x.fillRect(px + 8, 70, sw - 16, h - 90);
-      x.fillStyle = 'rgba(255,240,210,0.25)'; x.fillRect(px + 8, 150, sw - 16, h - 170);
-      // door + mullions
-      x.fillStyle = '#151515'; x.fillRect(px + sw - 60, 90, 40, h - 110);
-      x.fillStyle = '#111'; for (let m = px + 8; m < px + sw - 8; m += 48) x.fillRect(m, 70, 3, h - 90);
-      x.fillStyle = '#4a4a4a'; x.fillRect(px, h - 20, sw, 20);
-      px += sw;
+  const neon = ['#ff3d6e', '#3dd6ff', '#ffd23d', '#7dff6a', '#ff8a3d', '#c86bff', '#ffffff'];
+  const w = 1024, h = 288;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const e = document.createElement('canvas'); e.width = w; e.height = h;
+  const x = c.getContext('2d'), ex = e.getContext('2d');
+  x.fillStyle = '#2a2a2c'; x.fillRect(0, 0, w, h);
+  ex.fillStyle = '#000'; ex.fillRect(0, 0, w, h);
+  let px = 0;
+  while (px < w) {
+    const sw = 150 + rnd() * 170;
+    const col = awn[(rnd() * awn.length) | 0];
+    const open = rnd() < 0.75;
+    x.fillStyle = col; x.fillRect(px, 0, sw, 56);
+    // sign letters (glowing at night)
+    const nc = neon[(rnd() * neon.length) | 0];
+    const letters = 4 + ((rnd() * 5) | 0);
+    for (let i = 0; i < letters; i++) {
+      x.fillStyle = 'rgba(255,255,255,0.85)'; x.fillRect(px + 16 + i * 18, 22, 12, 14);
+      ex.fillStyle = nc; ex.fillRect(px + 14 + i * 18, 20, 16, 18);
     }
-  }, renderer);
+    const g = x.createLinearGradient(0, 70, 0, h);
+    g.addColorStop(0, '#5a6a78'); g.addColorStop(0.5, '#2b3540'); g.addColorStop(1, '#1d242b');
+    x.fillStyle = g; x.fillRect(px + 8, 70, sw - 16, h - 90);
+    x.fillStyle = 'rgba(255,240,210,0.25)'; x.fillRect(px + 8, 150, sw - 16, h - 170);
+    if (open) {
+      const eg = ex.createLinearGradient(0, 70, 0, h);
+      const warm = rnd() < 0.7;
+      eg.addColorStop(0, warm ? '#ffe2b0' : '#e8f0ff'); eg.addColorStop(1, warm ? '#c98a40' : '#8aa0c0');
+      ex.fillStyle = eg; ex.globalAlpha = 0.75 + rnd() * 0.25; ex.fillRect(px + 8, 70, sw - 16, h - 90); ex.globalAlpha = 1;
+      // shelves / people silhouettes
+      ex.fillStyle = 'rgba(0,0,0,0.45)';
+      for (let k = 0; k < 3; k++) ex.fillRect(px + 20 + rnd() * (sw - 60), 140 + rnd() * 60, 10 + rnd() * 30, 40 + rnd() * 60);
+    }
+    x.fillStyle = '#151515'; x.fillRect(px + sw - 60, 90, 40, h - 110);
+    x.fillStyle = '#111'; ex.fillStyle = '#000';
+    for (let m = px + 8; m < px + sw - 8; m += 48) { x.fillRect(m, 70, 3, h - 90); ex.fillRect(m, 70, 3, h - 90); }
+    x.fillStyle = '#4a4a4a'; x.fillRect(px, h - 20, sw, 20);
+    px += sw;
+  }
+  return { map: texFrom(c, renderer), emissive: texFrom(e, renderer) };
 }
 
 function plainTexture(renderer, base, amt, seed, size = 256, extra) {
@@ -152,23 +197,73 @@ function plainTexture(renderer, base, amt, seed, size = 256, extra) {
 
 function skyTexture() {
   const c = document.createElement('canvas');
-  c.width = 1024; c.height = 512;
+  c.width = 2048; c.height = 1024;
   const x = c.getContext('2d');
-  const g = x.createLinearGradient(0, 0, 0, 512);
-  g.addColorStop(0, '#3f78c4'); g.addColorStop(0.32, '#7fa9db'); g.addColorStop(0.49, '#d3e0ea');
-  g.addColorStop(0.5, '#c9d4dd'); g.addColorStop(1, '#8a8f94');
-  x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
-  // soft clouds
+  const g = x.createLinearGradient(0, 0, 0, 1024);
+  g.addColorStop(0, '#01020a'); g.addColorStop(0.3, '#060b1f'); g.addColorStop(0.44, '#1a1a38');
+  g.addColorStop(0.49, '#4a3346'); g.addColorStop(0.5, '#3a2a36'); g.addColorStop(1, '#0c0c10');
+  x.fillStyle = g; x.fillRect(0, 0, 2048, 1024);
   const rnd = mulberry32(9);
-  for (let i = 0; i < 40; i++) {
-    const cx = rnd() * 1024, cy = 60 + rnd() * 150, r = 30 + rnd() * 80;
+  // stars (fewer near the glowing horizon)
+  for (let i = 0; i < 1400; i++) {
+    const y = Math.pow(rnd(), 1.6) * 470;
+    x.fillStyle = `rgba(255,255,255,${(0.2 + rnd() * 0.6) * (1 - y / 520)})`;
+    const r = rnd() < 0.05 ? 1.6 : 0.8;
+    x.fillRect(rnd() * 2048, y, r, r);
+  }
+  // thin clouds lit by the city from below
+  for (let i = 0; i < 50; i++) {
+    const cx = rnd() * 2048, cy = 250 + rnd() * 220, r = 40 + rnd() * 140;
     const cg = x.createRadialGradient(cx, cy, 0, cx, cy, r);
-    cg.addColorStop(0, 'rgba(255,255,255,0.35)'); cg.addColorStop(1, 'rgba(255,255,255,0)');
+    cg.addColorStop(0, 'rgba(120,90,110,0.18)'); cg.addColorStop(1, 'rgba(120,90,110,0)');
     x.fillStyle = cg; x.fillRect(cx - r, cy - r, r * 2, r * 2);
   }
+  // moon
+  const mx = 1300, my = 210;
+  const mg = x.createRadialGradient(mx, my, 0, mx, my, 120);
+  mg.addColorStop(0, 'rgba(200,215,255,0.35)'); mg.addColorStop(1, 'rgba(200,215,255,0)');
+  x.fillStyle = mg; x.fillRect(mx - 120, my - 120, 240, 240);
+  x.fillStyle = '#eef2ff'; x.beginPath(); x.arc(mx, my, 16, 0, Math.PI * 2); x.fill();
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.mapping = THREE.EquirectangularReflectionMapping;
+  return t;
+}
+
+function radialTex(inner, outer) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, inner); g.addColorStop(0.35, inner.replace(/[\d.]+\)$/, (m) => parseFloat(m) * 0.5 + ')')); g.addColorStop(1, outer);
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function leafTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const x = c.getContext('2d');
+  const rnd = mulberry32(31);
+  const greens = ['#3f6b2a', '#4d7d31', '#5a8a38', '#355d24', '#6a9a42', '#2e5220'];
+  // twigs
+  x.strokeStyle = '#3b2c1e'; x.lineWidth = 3;
+  for (let i = 0; i < 6; i++) { x.beginPath(); x.moveTo(128, 128); x.lineTo(128 + (rnd() - 0.5) * 220, 128 + (rnd() - 0.5) * 220); x.stroke(); }
+  for (let i = 0; i < 170; i++) {
+    const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * 112;
+    const lx = 128 + Math.cos(a) * d, ly = 128 + Math.sin(a) * d;
+    const L = 10 + rnd() * 9, W = L * 0.45;
+    x.save(); x.translate(lx, ly); x.rotate(rnd() * Math.PI * 2);
+    x.fillStyle = greens[(rnd() * greens.length) | 0];
+    x.beginPath(); x.moveTo(-L, 0); x.quadraticCurveTo(0, -W, L, 0); x.quadraticCurveTo(0, W, -L, 0); x.fill();
+    x.strokeStyle = 'rgba(20,40,10,0.6)'; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(-L, 0); x.lineTo(L, 0); x.stroke();
+    x.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
@@ -325,14 +420,16 @@ export function buildCity(renderer) {
   const facadeMats = {};
   styleNames.forEach((s, k) => {
     const curtain = STYLES[s].curtain;
+    const t = facadeTexture(s, renderer, 100 + k);
     facadeMats[s] = new THREE.MeshStandardMaterial({
-      map: facadeTexture(s, renderer, 100 + k),
+      map: t.map, emissiveMap: t.emissive, emissive: 0xffffff, emissiveIntensity: 1.8,
       roughness: curtain ? 0.18 : 0.85,
       metalness: curtain ? 0.65 : 0.05,
       envMapIntensity: curtain ? 1.2 : 0.5,
     });
   });
-  const storeMat = new THREE.MeshStandardMaterial({ map: storefrontTexture(renderer), roughness: 0.45, metalness: 0.15 });
+  const st = storefrontTexture(renderer);
+  const storeMat = new THREE.MeshStandardMaterial({ map: st.map, emissiveMap: st.emissive, emissive: 0xffffff, emissiveIntensity: 2.4, roughness: 0.45, metalness: 0.15 });
   const roofMat = new THREE.MeshStandardMaterial({ map: plainTexture(renderer, '#4b4a48', 30, 5), roughness: 0.95 });
 
   const addMesh = (geo, mat) => {
@@ -350,7 +447,7 @@ export function buildCity(renderer) {
   const asphaltTex = plainTexture(renderer, '#3a3b3d', 26, 11, 256, (x, w, h, r) => {
     for (let i = 0; i < 60; i++) { x.fillStyle = `rgba(0,0,0,${r() * 0.15})`; x.fillRect(r() * w, r() * h, 4 + r() * 30, 2 + r() * 10); }
   });
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(extX * 3, extZ * 3), new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.92 }));
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(extX * 3, extZ * 3), new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.62, metalness: 0.1 }));
   asphaltTex.repeat.set(extX * 3 / 12, extZ * 3 / 12);
   road.rotation.x = -Math.PI / 2;
   road.receiveShadow = true;
@@ -432,21 +529,42 @@ export function buildCity(renderer) {
     group.add(hm);
   }
 
-  // ---- streetlights along avenue sidewalks
+  // ---- streetlights along avenue sidewalks (glowing heads + light pools)
   const poleGeo = mergeGeometries([
     new THREE.CylinderGeometry(0.1, 0.14, 8, 8).translate(0, 4, 0),
+    new THREE.CylinderGeometry(0.22, 0.26, 0.6, 8).translate(0, 0.3, 0),
     new THREE.BoxGeometry(2.4, 0.12, 0.12).translate(1.2, 7.9, 0),
-    new THREE.BoxGeometry(0.7, 0.18, 0.35).translate(2.35, 7.8, 0),
+    new THREE.BoxGeometry(0.75, 0.2, 0.4).translate(2.35, 7.85, 0),
   ].map((g) => g.toNonIndexed()));
+  const headGeo = new THREE.BoxGeometry(0.6, 0.06, 0.3).translate(2.35, 7.73, 0);
   const lights = [];
   for (let i = AVES[0]; i <= AVES[1]; i++) for (const s of [-1, 1]) {
     for (let z = zMin + 12; z < zMax; z += 32) lights.push([i * PITCH_X + s * (AVE_ROAD / 2 + 0.8), z, s < 0 ? 0 : Math.PI]);
   }
   const lm = new THREE.InstancedMesh(poleGeo, new THREE.MeshStandardMaterial({ color: 0x2f3a33, roughness: 0.5, metalness: 0.5 }), lights.length);
+  const headMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+  headMat.color.setRGB(6, 5.2, 4.2);
+  const heads = new THREE.InstancedMesh(headGeo, headMat, lights.length);
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: radialTex('rgba(255,214,160,0.9)', 'rgba(255,214,160,0)'),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2,
+  });
+  poolMat.color.setRGB(0.75, 0.62, 0.45);
+  const pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), poolMat, lights.length);
   const yAxis = new THREE.Vector3(0, 1, 0);
-  lights.forEach(([x, z, r], k) => lm.setMatrixAt(k, m4.compose(v.set(x, 0, z), q.setFromAxisAngle(yAxis, r), sc.set(1, 1, 1))));
+  const lampPositions = [];
+  const head = new THREE.Vector3();
+  lights.forEach(([x, z, r], k) => {
+    q.setFromAxisAngle(yAxis, r);
+    lm.setMatrixAt(k, m4.compose(v.set(x, 0, z), q, sc.set(1, 1, 1)));
+    heads.setMatrixAt(k, m4);
+    head.set(2.35, 7.6, 0).applyQuaternion(q).add(v.set(x, 0, z));
+    lampPositions.push(head.clone());
+    pools.setMatrixAt(k, m4.compose(v.set(head.x, 0.2, head.z), q.identity(), sc.set(17, 1, 17)));
+  });
   lm.castShadow = true;
-  group.add(lm);
+  pools.renderOrder = 2;
+  group.add(lm, heads, pools);
 
   // ---- street trees on the cross streets
   const trees = [];
@@ -457,39 +575,74 @@ export function buildCity(renderer) {
     }
   }
   if (trees.length) {
-    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.18, 3, 6).translate(0, 1.5, 0), new THREE.MeshStandardMaterial({ color: 0x4a3a2c }), trees.length);
-    const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.2, 1).translate(0, 4.6, 0), new THREE.MeshStandardMaterial({ color: 0x4d6b35, roughness: 0.95, flatShading: true }), trees.length);
-    trees.forEach(([x, z, s], k) => { m4.compose(v.set(x, 0.16, z), q.identity(), sc.set(s, s, s)); trunk.setMatrixAt(k, m4); crown.setMatrixAt(k, m4); });
+    const bark = new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.95 });
+    const wood = mergeGeometries([
+      new THREE.CylinderGeometry(0.1, 0.18, 3.4, 7).translate(0, 1.7, 0),
+      new THREE.CylinderGeometry(0.05, 0.09, 2.2, 5).rotateZ(0.6).translate(0.55, 3.9, 0),
+      new THREE.CylinderGeometry(0.05, 0.09, 2.2, 5).rotateZ(-0.55).rotateY(2.1).translate(-0.3, 3.9, 0.45),
+      new THREE.CylinderGeometry(0.05, 0.09, 2.2, 5).rotateZ(0.5).rotateY(4.2).translate(-0.3, 3.9, -0.45),
+    ].map((g) => g.toNonIndexed()));
+    // crown made of crossed leaf cards around an ellipsoid
+    const rr = mulberry32(55);
+    const cards = [];
+    for (let k = 0; k < 22; k++) {
+      const a = rr() * Math.PI * 2, el = (rr() - 0.35) * 1.4;
+      const px = Math.cos(a) * Math.cos(el) * 1.7, py = 4.7 + Math.sin(el) * 1.4, pz = Math.sin(a) * Math.cos(el) * 1.7;
+      const g = new THREE.PlaneGeometry(2.2, 2.2);
+      g.rotateX((rr() - 0.5) * 1.6); g.rotateY(rr() * Math.PI); g.rotateZ((rr() - 0.5) * 0.8);
+      g.translate(px, py, pz);
+      cards.push(g);
+    }
+    const leafMat = new THREE.MeshStandardMaterial({ map: leafTexture(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9 });
+    const trunk = new THREE.InstancedMesh(wood, bark, trees.length);
+    const crown = new THREE.InstancedMesh(mergeGeometries(cards), leafMat, trees.length);
+    trees.forEach(([x, z, s], k) => {
+      m4.compose(v.set(x, 0.16, z), q.setFromAxisAngle(yAxis, rr() * 6.28), sc.set(s, s, s));
+      trunk.setMatrixAt(k, m4); crown.setMatrixAt(k, m4);
+    });
     crown.castShadow = trunk.castShadow = true;
     group.add(trunk, crown);
   }
 
-  // ---- traffic: yellow cabs + cars, parked/queued in avenue lanes
+  // ---- traffic: San Andreas-style low-poly sedans, cabs and SUVs
   const cars = [];
-  for (let i = AVES[0]; i <= AVES[1]; i++) for (const lx of [-8, -4, 0, 4, 8]) {
-    for (let z = zMin; z < zMax; z += 6 + rnd() * 30) {
-      if (i === 0 && Math.abs(lx) < 6 && Math.abs(z) < 25) continue; // keep the spot around you clear
-      const sz = Math.abs(((z / PITCH_Z) - Math.round(z / PITCH_Z - 0.5) - 0.5) * PITCH_Z);
-      if (sz < ST_ROAD / 2 + 4) continue;
-      if (rnd() < 0.55) cars.push([i * PITCH_X + lx, z, rnd() < 0.45]);
+  for (let i = AVES[0]; i <= AVES[1]; i++) {
+    const dir = i % 2 === 0 ? -1 : 1; // one-way avenues alternate
+    for (const lx of [-8, -4, 0, 4, 8]) {
+      for (let z = zMin; z < zMax; z += 6.5 + rnd() * 30) {
+        if (i === 0 && Math.abs(lx) < 6 && Math.abs(z) < 25) continue; // keep your spot clear
+        const sz = Math.abs(((z / PITCH_Z) - Math.round(z / PITCH_Z - 0.5) - 0.5) * PITCH_Z);
+        if (sz < ST_ROAD / 2 + 4) continue;
+        if (rnd() < 0.55) {
+          const r = rnd();
+          cars.push({ x: i * PITCH_X + lx + (rnd() - 0.5) * 0.4, z, dir, type: r < 0.4 ? 'cab' : r < 0.75 ? 'sedan' : 'suv' });
+        }
+      }
     }
   }
-  const bodyGeo = mergeGeometries([
-    new THREE.BoxGeometry(1.9, 0.75, 4.8).translate(0, 0.65, 0),
-    new THREE.BoxGeometry(1.7, 0.6, 2.4).translate(0, 1.32, -0.2),
-  ].map((g) => g.toNonIndexed()));
-  const wheelGeo = new THREE.BoxGeometry(2.0, 0.55, 4.0).translate(0, 0.28, 0);
-  const carMesh = new THREE.InstancedMesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.4 }), cars.length);
-  const wheelMesh = new THREE.InstancedMesh(wheelGeo, new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 }), cars.length);
-  const palette = [0x1c1c1c, 0xdedede, 0x5a5f66, 0x2a3f66, 0x7a1a1a, 0x9a9da1];
+  const types = makeCarTypes();
+  const paint = [0x1c1c1c, 0xdedede, 0x5a5f66, 0x2a3f66, 0x7a1a1a, 0x9a9da1, 0x234a2e, 0x6b5a3c];
   const col = new THREE.Color();
-  cars.forEach(([x, z, cab], k) => {
-    m4.compose(v.set(x, 0, z), q.identity(), sc.set(1, 1, 1));
-    carMesh.setMatrixAt(k, m4); wheelMesh.setMatrixAt(k, m4);
-    carMesh.setColorAt(k, col.setHex(cab ? 0xf2b705 : palette[(rnd() * palette.length) | 0]));
-  });
-  carMesh.castShadow = true;
-  group.add(carMesh, wheelMesh);
+  for (const [name, t] of Object.entries(types)) {
+    const list = cars.filter((c) => (name === 'sedan' ? c.type !== 'suv' : c.type === 'suv'));
+    if (!list.length) continue;
+    const body = new THREE.InstancedMesh(t.body, new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.55, envMapIntensity: 1.4 }), list.length);
+    const glass = new THREE.InstancedMesh(t.glass, new THREE.MeshStandardMaterial({ color: 0x0d1218, roughness: 0.08, metalness: 0.9, envMapIntensity: 1.6 }), list.length);
+    const detail = new THREE.InstancedMesh(t.detail, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.3 }), list.length);
+    const lamps = new THREE.InstancedMesh(t.lamps, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }), list.length);
+    const cabs = list.filter((c) => c.type === 'cab');
+    const signs = cabs.length ? new THREE.InstancedMesh(t.sign, new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.4, 1.4), toneMapped: false }), cabs.length) : null;
+    let si = 0;
+    list.forEach((c, k) => {
+      m4.compose(v.set(c.x, 0, c.z), q.setFromAxisAngle(yAxis, c.dir > 0 ? -Math.PI / 2 : Math.PI / 2), sc.set(1, 1, 1));
+      body.setMatrixAt(k, m4); glass.setMatrixAt(k, m4); detail.setMatrixAt(k, m4); lamps.setMatrixAt(k, m4);
+      body.setColorAt(k, col.setHex(c.type === 'cab' ? 0xf2b705 : paint[(rnd() * paint.length) | 0]));
+      if (c.type === 'cab') signs.setMatrixAt(si++, m4);
+    });
+    body.castShadow = detail.castShadow = true;
+    group.add(body, glass, detail, lamps);
+    if (signs) group.add(signs);
+  }
 
   // ---- sky, reflections, haze
   const sky = skyTexture();
@@ -501,7 +654,96 @@ export function buildCity(renderer) {
     group,
     background: sky,
     environment: env,
-    fog: new THREE.Fog(0xc7d3de, 160, 1100),
+    fog: new THREE.Fog(0x221d2b, 110, 950),
     spawn: { x: 0, z: 0 },
+    lampPositions,
+  };
+}
+
+// ---------- car models (front of the car points along +x)
+function colored(geo, hex) {
+  geo = geo.index ? geo.toNonIndexed() : geo;
+  const c = new THREE.Color(hex);
+  const n = geo.attributes.position.count;
+  const a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return geo;
+}
+
+function extrudeProfile(pts, width, bevel = 0.05) {
+  const shape = new THREE.Shape(pts.map(([px, py]) => new THREE.Vector2(px, py)));
+  const g = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: 4 });
+  g.translate(0, 0, -width / 2);
+  g.deleteAttribute('uv');
+  return g.index ? g.toNonIndexed() : g;
+}
+
+function wheelSet(xs, halfTrack, r = 0.36) {
+  const parts = [];
+  for (const wx of xs) for (const s of [-1, 1]) {
+    parts.push(colored(new THREE.CylinderGeometry(r, r, 0.28, 18).rotateX(Math.PI / 2).translate(wx, r, s * halfTrack), 0x101010));
+    parts.push(colored(new THREE.CylinderGeometry(r * 0.58, r * 0.58, 0.3, 12).rotateX(Math.PI / 2).translate(wx, r, s * halfTrack), 0xb9bcc0));
+    parts.push(colored(new THREE.CylinderGeometry(r * 0.2, r * 0.2, 0.32, 8).rotateX(Math.PI / 2).translate(wx, r, s * halfTrack), 0x55585c));
+    // dark wheel arch behind the tyre
+    parts.push(colored(new THREE.CylinderGeometry(r * 1.18, r * 1.18, 0.02, 18, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(wx, r + 0.02, s * (halfTrack + 0.12)), 0x050505));
+  }
+  return parts;
+}
+
+function makeCarTypes() {
+  // ---- sedan / cab (Crown-Vic-ish)
+  const sedanBody = extrudeProfile([
+    [-2.45, 0.38], [2.45, 0.38], [2.52, 0.62], [2.4, 0.86], [0.9, 0.98], [0.2, 1.4], [-1.05, 1.42], [-1.75, 1.02], [-2.42, 0.96], [-2.52, 0.62],
+  ], 1.78);
+  const sedanGlass = extrudeProfile([[0.97, 0.99], [0.27, 1.36], [-1.12, 1.36], [-1.84, 1.0]], 1.82, 0.06);
+  const sedanDetail = mergeGeometries([
+    ...wheelSet([1.5, -1.5], 0.86),
+    colored(new THREE.BoxGeometry(0.16, 0.24, 1.84).translate(2.56, 0.5, 0), 0x2a2a2c),     // front bumper
+    colored(new THREE.BoxGeometry(0.16, 0.24, 1.84).translate(-2.56, 0.5, 0), 0x2a2a2c),    // rear bumper
+    colored(new THREE.BoxGeometry(0.05, 0.18, 0.9).translate(2.53, 0.74, 0), 0x0b0b0b),     // grille
+    colored(new THREE.BoxGeometry(4.6, 0.08, 1.88).translate(0, 0.42, 0), 0x1a1a1a),        // rocker trim
+    colored(new THREE.BoxGeometry(0.08, 0.42, 0.06).translate(-0.4, 1.17, 0.985), 0x111111),   // B-pillars
+    colored(new THREE.BoxGeometry(0.08, 0.42, 0.06).translate(-0.4, 1.17, -0.985), 0x111111),
+    colored(new THREE.BoxGeometry(0.12, 0.08, 0.16).translate(0.75, 1.02, 1.0), 0x111111), // mirrors
+    colored(new THREE.BoxGeometry(0.12, 0.08, 0.16).translate(0.75, 1.02, -1.0), 0x111111),
+  ]);
+  const sedanLamps = mergeGeometries([
+    colored(new THREE.BoxGeometry(0.06, 0.13, 0.36).translate(2.52, 0.76, 0.66), 0xffffff),
+    colored(new THREE.BoxGeometry(0.06, 0.13, 0.36).translate(2.52, 0.76, -0.66), 0xffffff),
+    colored(new THREE.BoxGeometry(0.06, 0.15, 0.4).translate(-2.53, 0.78, 0.64), 0xff1a10),
+    colored(new THREE.BoxGeometry(0.06, 0.15, 0.4).translate(-2.53, 0.78, -0.64), 0xff1a10),
+  ]);
+  // HDR boost so they bloom
+  for (const g of [sedanLamps]) { const c = g.attributes.color.array; for (let i = 0; i < c.length; i++) c[i] *= 4; }
+  const sign = new THREE.BoxGeometry(0.32, 0.26, 0.9).translate(-0.4, 1.6, 0);
+
+  // ---- SUV
+  const suvBody = extrudeProfile([
+    [-2.42, 0.5], [2.42, 0.5], [2.5, 0.78], [2.35, 1.08], [1.2, 1.18], [0.6, 1.82], [-2.3, 1.84], [-2.45, 1.25],
+  ], 1.86);
+  const suvGlass = extrudeProfile([[1.27, 1.17], [0.66, 1.78], [-2.32, 1.78], [-2.47, 1.22]], 1.92, 0.06);
+  const suvDetail = mergeGeometries([
+    ...wheelSet([1.55, -1.5], 0.9, 0.42),
+    colored(new THREE.BoxGeometry(0.18, 0.3, 1.94).translate(2.55, 0.62, 0), 0x202022),
+    colored(new THREE.BoxGeometry(0.18, 0.3, 1.94).translate(-2.5, 0.62, 0), 0x202022),
+    colored(new THREE.BoxGeometry(0.05, 0.26, 1.1).translate(2.53, 0.92, 0), 0x0b0b0b),
+    colored(new THREE.BoxGeometry(4.7, 0.12, 1.98).translate(0, 0.56, 0), 0x18181a),
+    colored(new THREE.BoxGeometry(3.0, 0.06, 0.06).translate(-0.8, 1.92, 0.75), 0x222222),  // roof rails
+    colored(new THREE.BoxGeometry(3.0, 0.06, 0.06).translate(-0.8, 1.92, -0.75), 0x222222),
+    colored(new THREE.BoxGeometry(0.08, 0.6, 0.06).translate(-0.7, 1.47, 1.035), 0x111111),
+    colored(new THREE.BoxGeometry(0.08, 0.6, 0.06).translate(-0.7, 1.47, -1.035), 0x111111),
+  ]);
+  const suvLamps = mergeGeometries([
+    colored(new THREE.BoxGeometry(0.06, 0.16, 0.42).translate(2.5, 0.98, 0.68), 0xffffff),
+    colored(new THREE.BoxGeometry(0.06, 0.16, 0.42).translate(2.5, 0.98, -0.68), 0xffffff),
+    colored(new THREE.BoxGeometry(0.06, 0.4, 0.16).translate(-2.47, 1.1, 0.82), 0xff1a10),
+    colored(new THREE.BoxGeometry(0.06, 0.4, 0.16).translate(-2.47, 1.1, -0.82), 0xff1a10),
+  ]);
+  { const c = suvLamps.attributes.color.array; for (let i = 0; i < c.length; i++) c[i] *= 4; }
+
+  return {
+    sedan: { body: sedanBody, glass: sedanGlass, detail: sedanDetail, lamps: sedanLamps, sign },
+    suv: { body: suvBody, glass: suvGlass, detail: suvDetail, lamps: suvLamps, sign },
   };
 }

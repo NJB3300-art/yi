@@ -5,6 +5,10 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { buildCity } from './city.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const MP_VERSION = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/vision_bundle.mjs`;
@@ -29,7 +33,7 @@ const state = {
 // ---------------------------------------------------------------- renderer / scene
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
@@ -47,6 +51,51 @@ sun.shadow.bias = -0.0005;
 Object.assign(sun.shadow.camera, { left: -120, right: 120, top: 120, bottom: -120, near: 1, far: 900 });
 const SUN_OFFSET = new THREE.Vector3(180, 320, 120);
 scene.add(hemi, sun, sun.target);
+
+// a handful of real lights that hop to the streetlamps nearest the camera
+const lampLights = Array.from({ length: 6 }, () => {
+  const l = new THREE.PointLight(0xffd6a0, 0, 28, 1.6);
+  scene.add(l);
+  return l;
+});
+let lampPositions = [];
+let lampTick = 0;
+function updateLampLights() {
+  if (!lampPositions.length) { lampLights.forEach((l) => (l.intensity = 0)); return; }
+  const p = camera.position;
+  const near = lampPositions
+    .map((v) => [v, (v.x - p.x) ** 2 + (v.z - p.z) ** 2])
+    .sort((a, b) => a[1] - b[1]).slice(0, lampLights.length);
+  near.forEach(([v], i) => { lampLights[i].position.copy(v); lampLights[i].intensity = 140; });
+}
+
+function setLighting(mode) {
+  if (mode === 'night') {
+    hemi.color.set(0x3a4a7a); hemi.groundColor.set(0x1a1410); hemi.intensity = 0.45;
+    sun.color.set(0x9fb4ff); sun.intensity = 0.45;
+    SUN_OFFSET.set(-160, 300, -220);
+    renderer.toneMappingExposure = 1.05;
+    bloom.strength = 0.75;
+    personMat.uniforms.tint.value.set(1.0, 0.9, 0.78);
+    personMat.uniforms.gain.value = 0.85;
+  } else {
+    hemi.color.set(0xcfd8ff); hemi.groundColor.set(0x2a2238); hemi.intensity = 1.2;
+    sun.color.set(0xffffff); sun.intensity = 2.2;
+    SUN_OFFSET.set(180, 320, 120);
+    renderer.toneMappingExposure = 1;
+    bloom.strength = 0.25;
+    lampPositions = [];
+    personMat.uniforms.tint.value.set(1, 1, 1);
+    personMat.uniforms.gain.value = 1.1;
+  }
+  $('p-bright').value = personMat.uniforms.gain.value;
+}
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.75, 0.5, 0.95);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
 
 let environment = null; // currently loaded world (default or imported)
 
@@ -72,6 +121,8 @@ function loadDefaultScene() {
     scene.background = city.background;
     scene.environment = city.environment;
     scene.fog = city.fog;
+    lampPositions = city.lampPositions;
+    setLighting('night');
     placement.x = city.spawn.x; placement.z = city.spawn.z;
     $('p-x').value = placement.x; $('p-z').value = placement.z;
     updatePerson();
@@ -106,6 +157,8 @@ const personMat = new THREE.ShaderMaterial({
     spill: { value: 0.12 },
     aiEdge: { value: 0.5 },
     aiFeather: { value: 0.15 },
+    gain: { value: 0.85 },
+    tint: { value: new THREE.Color(1, 0.9, 0.78) },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -115,7 +168,8 @@ const personMat = new THREE.ShaderMaterial({
     uniform sampler2D map; uniform sampler2D maskMap;
     uniform int mode; uniform float flipX;
     uniform vec3 keyColor; uniform float similarity, smoothness, spill;
-    uniform float aiEdge, aiFeather;
+    uniform float aiEdge, aiFeather, gain;
+    uniform vec3 tint;
     varying vec2 vUv;
     vec2 rgb2uv(vec3 c) {
       return vec2(c.r * -0.169 + c.g * -0.331 + c.b * 0.5 + 0.5,
@@ -138,7 +192,8 @@ const personMat = new THREE.ShaderMaterial({
         a = smoothstep(aiEdge - aiFeather, aiEdge + aiFeather, m);
       }
       if (a < 0.04) discard;
-      gl_FragColor = vec4(c.rgb, a);
+      vec3 lin = pow(max(c.rgb, 0.0), vec3(2.2)) * gain * tint; // camera is sRGB, the pipeline is linear
+      gl_FragColor = vec4(lin, a);
     }
   `,
 });
@@ -452,6 +507,7 @@ async function importScene(files) {
     const wrap = new THREE.Group();
     wrap.add(obj);
     scene.fog = null;
+    setLighting('day');
     setEnvironment(wrap);
     resetView();
     status('Scene loaded', 1500);
@@ -604,6 +660,7 @@ bindRange('smoothness', (v) => (personMat.uniforms.smoothness.value = v));
 bindRange('spill', (v) => (personMat.uniforms.spill.value = v));
 bindRange('ai-edge', (v) => (personMat.uniforms.aiEdge.value = v));
 bindRange('ai-feather', (v) => (personMat.uniforms.aiFeather.value = v));
+bindRange('p-bright', (v) => (personMat.uniforms.gain.value = v));
 bindRange('p-height', (v) => { placement.height = v; updatePerson(); });
 bindRange('p-x', (v) => { placement.x = v; updatePerson(); });
 bindRange('p-y', (v) => { placement.y = v; updatePerson(); });
@@ -636,6 +693,8 @@ $('c-flip').onclick = async () => {
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -658,7 +717,8 @@ renderer.setAnimationLoop(() => {
     person.rotation.y = placement.rot;
   }
 
-  renderer.render(scene, camera);
+  if ((lampTick++ & 15) === 0) updateLampLights();
+  composer.render();
 });
 
 resize();
