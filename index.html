@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0b10" />
+  <title>Ohabbi — VFX on your phone</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <!-- Start screen -->
+  <section id="start" class="screen">
+    <div class="start-inner">
+      <h1 class="logo">ohabbi</h1>
+      <p class="tag">Put yourself inside any 3D world.</p>
+      <button id="btn-green" class="big-btn green">
+        <span class="big-title">I have a green screen</span>
+        <span class="big-sub">Cleanest cutout, sharp hair edges</span>
+      </button>
+      <button id="btn-ai" class="big-btn">
+        <span class="big-title">No green screen</span>
+        <span class="big-sub">AI cuts you out of any background</span>
+      </button>
+      <label class="cam-pick">
+        Camera
+        <select id="start-facing">
+          <option value="user">Front (selfie)</option>
+          <option value="environment">Back</option>
+        </select>
+      </label>
+      <p id="start-msg" class="msg"></p>
+    </div>
+  </section>
+
+  <!-- Studio -->
+  <section id="studio" class="screen hidden">
+    <canvas id="view"></canvas>
+
+    <div id="status" class="status hidden"></div>
+    <div id="rec-dot" class="rec-dot hidden">● REC <span id="rec-time">0:00</span></div>
+
+    <!-- touch look area + joystick -->
+    <div id="joystick" class="joystick"><div class="knob"></div></div>
+    <div id="updown" class="updown">
+      <button data-dir="1">▲</button>
+      <button data-dir="-1">▼</button>
+    </div>
+
+    <nav class="toolbar">
+      <button id="t-scene" title="Import 3D scene">🌐<span>Scene</span></button>
+      <button id="t-sky" title="Import 360° background">🌄<span>Sky</span></button>
+      <button id="t-gyro" title="Move the camera by moving your phone">📱<span>Handheld</span></button>
+      <button id="t-rec" class="rec" title="Record video">⏺<span>Record</span></button>
+      <button id="t-photo" title="Take a photo">📸<span>Photo</span></button>
+      <button id="t-settings" title="Settings">⚙️<span>Tune</span></button>
+    </nav>
+
+    <input id="file-scene" type="file" accept=".glb,.gltf,.obj,.fbx,.bin,.png,.jpg,.jpeg,.webp,.ktx2" multiple hidden />
+    <input id="file-sky" type="file" accept="image/*,.hdr" hidden />
+
+    <aside id="panel" class="panel hidden">
+      <div class="panel-head">
+        <strong>Tune</strong>
+        <button id="panel-close">✕</button>
+      </div>
+
+      <div class="group">
+        <h3>Cutout</h3>
+        <div class="row seg">
+          <button data-mode="chroma" class="mode-btn">Green screen</button>
+          <button data-mode="ai" class="mode-btn">AI (no green)</button>
+        </div>
+
+        <div id="chroma-ctrls">
+          <div class="row">
+            <label>Key color</label>
+            <input id="key-color" type="color" value="#00b140" />
+            <button id="key-auto" class="small">Auto pick</button>
+          </div>
+          <div class="row"><label>Strength</label><input id="similarity" type="range" min="0.01" max="0.6" step="0.005" value="0.25" /></div>
+          <div class="row"><label>Softness</label><input id="smoothness" type="range" min="0.01" max="0.4" step="0.005" value="0.08" /></div>
+          <div class="row"><label>Spill fix</label><input id="spill" type="range" min="0.01" max="0.5" step="0.005" value="0.12" /></div>
+        </div>
+        <div id="ai-ctrls" class="hidden">
+          <div class="row"><label>Edge</label><input id="ai-edge" type="range" min="0.05" max="0.9" step="0.01" value="0.5" /></div>
+          <div class="row"><label>Feather</label><input id="ai-feather" type="range" min="0.01" max="0.4" step="0.01" value="0.15" /></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>You in the scene</h3>
+        <div class="row"><label>Height</label><input id="p-height" type="range" min="0.3" max="6" step="0.01" value="1.8" /></div>
+        <div class="row"><label>Left / right</label><input id="p-x" type="range" min="-20" max="20" step="0.05" value="0" /></div>
+        <div class="row"><label>Near / far</label><input id="p-z" type="range" min="-20" max="20" step="0.05" value="0" /></div>
+        <div class="row"><label>Up / down</label><input id="p-y" type="range" min="-5" max="10" step="0.01" value="0" /></div>
+        <div class="row"><label>Turn</label><input id="p-rot" type="range" min="-180" max="180" step="1" value="0" /></div>
+        <div class="row check"><label><input id="p-face" type="checkbox" checked /> Always face camera</label></div>
+        <div class="row check"><label><input id="p-mirror" type="checkbox" checked /> Mirror</label></div>
+        <div class="row check"><label><input id="p-shadow" type="checkbox" checked /> Ground shadow</label></div>
+      </div>
+
+      <div class="group">
+        <h3>Camera</h3>
+        <div class="row"><label>Lens (FOV)</label><input id="c-fov" type="range" min="20" max="100" step="1" value="60" /></div>
+        <div class="row"><label>Move speed</label><input id="c-speed" type="range" min="0.5" max="15" step="0.1" value="3" /></div>
+        <div class="row">
+          <button id="c-flip" class="small">Switch phone camera</button>
+          <button id="c-reset" class="small">Reset view</button>
+        </div>
+        <div class="row">
+          <button id="scene-default" class="small">Default scene</button>
+          <button id="show-preview" class="small">Show raw camera</button>
+        </div>
+      </div>
+      <p class="hint">Desktop: WASD / arrows move, Q/E down/up, drag to look.<br />Phone: left stick moves, drag anywhere to look, Handheld uses your phone's motion.</p>
+    </aside>
+
+    <video id="cam" playsinline muted autoplay></video>
+    <a id="download" class="download hidden" download>Save video</a>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

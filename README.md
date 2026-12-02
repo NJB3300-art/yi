@@ -1,30 +1,27 @@
-# SteamStreamer (UWP, C# + XAML)
+# ohabbi
 
-A library-style front end for streaming your own Steam games from your PC to an Xbox (Dev Mode) using the open-source Sunshine host and Moonlight client core.
+Do VFX with just your phone or computer: put yourself inside any 3D world, move the camera around, and record it.
 
-## What's here
+## What it does
 
-- `Models/GameEntry.cs` : game tile model
-- `Services/SunshineClient.cs` : talks to your Sunshine host (server info, app list, launch/quit) over the Moonlight HTTP(S) protocol
-- `MainPage.xaml(.cs)` : controller-friendly grid of your apps with a one-tap launch
-- `Package.appxmanifest` : capabilities needed on Xbox (internet client, private networks)
+- **Green screen or no green screen**: you choose when the app opens.
+  - *Green screen*: a chroma keyer that picks the key color automatically and has strength, softness and spill controls.
+  - *No green screen*: AI person segmentation (MediaPipe) cuts you out of any background.
+- **Import 3D environments**: `.glb`, `.gltf` (select the .gltf together with its .bin and textures), `.obj`, `.fbx`. They're centered and placed on the ground automatically.
+- **360° skies**: import an equirectangular `.jpg`, `.png` or `.hdr`.
+- **Move the camera through the scene with you in it**
+  - Phone: left joystick moves, ▲/▼ go up and down, drag to look, and **Handheld** mode turns the virtual camera as you physically move your phone.
+  - Computer: WASD/arrow keys move, Q/E go down/up, Shift goes faster, drag to look.
+- **Record** video (with mic audio) and take **photos** of the result.
+- Tune your size, position and rotation, and set whether you always face the camera, are mirrored, or cast a ground shadow.
 
-## What's NOT here (needs a Windows machine)
+## Run it
 
-The actual video/audio/input streaming is not rewritten here. It comes from the GPL project **Moonlight** (Moonlight UWP port + `moonlight-common-c`). This repo is meant to be merged into a fork of it:
+It's a static site with no build step.
 
-1. On your Windows PC install Visual Studio with the "Universal Windows Platform" workload.
-2. Fork and clone a Moonlight UWP/Xbox client from GitHub (search "moonlight uwp xbox"; the GPL applies to your fork).
-3. Copy `Models/`, `Services/` and `MainPage.*` into the fork, replacing its start page, and wire `LaunchAsync` to the fork's stream-session start (see TODO in `MainPage.xaml.cs`).
-4. Build for x64, deploy to your console in Dev Mode (Xbox Device Portal).
+- **Online:** go to repo **Settings → Pages → Source: GitHub Actions**. Every push to `main` then deploys to `https://njb3300-art.github.io/yi/`.
+- **Local:** `python3 -m http.server 8000`, then open `http://localhost:8000`. The camera needs `localhost` or HTTPS.
 
-## Host setup (your PC)
+## Tech
 
-1. Install Sunshine on the PC that owns your Steam library, set a username/password in its web UI (https://localhost:47990).
-2. In Sunshine's Applications, add "Steam Big Picture" (command `steam://open/bigpicture`) or individual games.
-3. On the Xbox app, add the PC by IP, enter the pairing PIN into Sunshine's web UI.
-
-## Notes
-
-- Streaming uses your PC's license/copy of the game, which stays installed and running on the PC.
-- Pairing (client cert exchange) is handled by Moonlight's existing code; `SunshineClient` expects an already-paired HTTPS client certificate (see `ConfigureClientCertificate`).
+Plain HTML/CSS/JS, [three.js](https://threejs.org) for 3D, and [MediaPipe Tasks Vision](https://developers.google.com/mediapipe) for the AI cutout. Both are loaded from a CDN.
