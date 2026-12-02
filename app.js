@@ -239,23 +239,51 @@ function withTimeout(p, ms) {
   return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('Camera timed out'), { name: 'TimeoutError' })), ms))]);
 }
 
+function camLog(text) {
+  $('start-msg').textContent = text;
+  if (!$('studio').classList.contains('hidden')) status(text, 4000);
+}
+
+function waitForVideo(ms = 6000) {
+  return withTimeout(new Promise((r) => {
+    if (video.videoWidth) return r();
+    video.addEventListener('loadedmetadata', r, { once: true });
+    video.addEventListener('resize', r, { once: true });
+  }), ms);
+}
+
 async function startCamera() {
   state.stream?.getTracks().forEach((t) => t.stop());
-  const ms = inClaudePreview ? 3500 : 15000;
-  const stream = await withTimeout(navigator.mediaDevices.getUserMedia({
-    video: { facingMode: state.facing, width: { ideal: 1280 }, height: { ideal: 720 } },
-    audio: true,
-  }), ms).catch((e) => (e.name === 'TimeoutError' ? Promise.reject(e) : withTimeout(navigator.mediaDevices.getUserMedia({ video: { facingMode: state.facing }, audio: false }), ms)));
+  camLog('Asking for camera… tap Allow if your phone asks.');
+  // the permission prompt waits for the person, so only time out inside Claude's preview
+  const ask = (c) => (inClaudePreview ? withTimeout(navigator.mediaDevices.getUserMedia(c), 3500) : navigator.mediaDevices.getUserMedia(c));
+  let stream;
+  try {
+    stream = await ask({ video: { facingMode: { ideal: state.facing }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  } catch (e) {
+    if (e.name === 'NotAllowedError' || e.name === 'SecurityError' || e.name === 'TimeoutError') throw e;
+    camLog('Retrying with basic camera settings…');
+    stream = await ask({ video: true, audio: false });
+  }
+  camLog('Camera connected, starting picture…');
   video.removeAttribute('src');
   state.stream = stream;
-  video.srcObject = new MediaStream(stream.getVideoTracks());
+  video.muted = true;
+  video.setAttribute('playsinline', '');
+  video.srcObject = stream;
   await video.play().catch(() => {});
-  await new Promise((r) => (video.videoWidth ? r() : video.addEventListener('loadedmetadata', r, { once: true })));
-  videoAspect = video.videoWidth / video.videoHeight;
+  try { await waitForVideo(); } catch {
+    throw Object.assign(new Error('The camera connected but sent no picture.'), { name: 'NoFramesError' });
+  }
+  videoAspect = video.videoWidth / video.videoHeight || 9 / 16;
   personMat.uniforms.flipX.value = $('p-mirror').checked ? 1 : 0;
   state.lastVideoTime = -1;
+  personRig.visible = true;
   updatePerson();
 }
+
+// iOS sometimes pauses the hidden camera video; any tap resumes it
+addEventListener('pointerdown', () => { if (video.paused && (video.srcObject || video.src)) video.play().catch(() => {}); });
 
 // fallback source: a video file
 async function useSource({ stream, file }) {
@@ -547,11 +575,13 @@ function pickMime() {
 }
 
 let recStart = 0, recTimer = 0;
-function toggleRecord() {
+let micStream = null;
+async function toggleRecord() {
   if (state.recording) { state.recording.stop(); return; }
   if (!window.MediaRecorder) return status('Recording is not supported in this browser', 3000);
   const out = canvas.captureStream(30);
-  state.stream?.getAudioTracks().forEach((t) => out.addTrack(t));
+  if (!micStream) micStream = await navigator.mediaDevices?.getUserMedia({ audio: true }).catch(() => null);
+  micStream?.getAudioTracks().forEach((t) => out.addTrack(t));
   const mimeType = pickMime();
   const rec = new MediaRecorder(out, mimeType ? { mimeType, videoBitsPerSecond: 8_000_000 } : undefined);
   const chunks = [];
@@ -606,10 +636,15 @@ function cameraHelp(err) {
   if (!navigator.mediaDevices?.getUserMedia) return 'This browser has no camera access.';
   if (inClaudePreview) return 'This preview runs inside Claude, which blocks the camera. Open the real site (njb3300-art.github.io/yi), or use a video file below.';
   if (name === 'TimeoutError') return 'The camera did not respond. Close other apps using it and try again, or use a video file.';
-  if (name === 'NotAllowedError') return 'Camera permission was blocked. Allow it for this site in your browser settings, then try again.';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return /iPhone|iPad|iPod/.test(navigator.userAgent)
+      ? 'Camera is blocked for this site. In Safari tap aA (left of the address) → Website Settings → Camera → Allow, then reload. Also check iPhone Settings → Safari → Camera → Allow.'
+      : 'Camera permission was blocked. Click the camera/lock icon by the address bar, allow the camera, then reload.';
+  }
+  if (name === 'NoFramesError') return 'The camera connected but sent no picture. Close other apps using the camera, then try again (or try the other camera).';
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found. Try the other camera option, or use a video file.';
   if (name === 'NotReadableError') return 'Another app is using the camera. Close it and try again.';
-  return 'Could not start the camera (' + (name || 'unknown error') + ').';
+  return 'Could not start the camera: ' + (name || 'error') + (err?.message ? ' – ' + err.message : '');
 }
 
 let pendingMode = 'chroma';
@@ -620,6 +655,13 @@ async function openStudio(mode) {
   setMode(mode);
   try { await loadDefaultScene(); } catch (e) { console.error(e); status('City failed to build: ' + e.message, 10000); }
   if (mode === 'chroma') setTimeout(autoPickKey, 800);
+  // watchdog: tell the person if the camera picture is frozen
+  if (state.stream) {
+    const t0 = video.currentTime;
+    setTimeout(() => {
+      if (state.stream && video.currentTime === t0) status('Camera picture is frozen. Tap the screen once; if it stays frozen, reload the page.', 6000);
+    }, 3000);
+  }
 }
 
 async function enterStudio(mode) {
