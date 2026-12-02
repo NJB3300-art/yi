@@ -620,6 +620,7 @@ async function enterStudio(mode) {
   pendingMode = mode;
   $('start-msg').textContent = '';
   $('start-video').classList.add('hidden');
+  $('start-skip').classList.add('hidden');
   state.facing = $('start-facing').value;
   $('p-mirror').checked = state.facing === 'user';
   try {
@@ -629,6 +630,7 @@ async function enterStudio(mode) {
     console.warn('Camera failed', e);
     $('start-msg').textContent = cameraHelp(e);
     $('start-video').classList.remove('hidden');
+    $('start-skip').classList.remove('hidden');
     return;
   }
   await openStudio(mode);
@@ -636,6 +638,7 @@ async function enterStudio(mode) {
 
 $('start-video').onclick = () => { startWithFile = true; $('file-video').click(); };
 let startWithFile = false;
+$('start-skip').onclick = () => { personRig.visible = false; openStudio(pendingMode); };
 
 $('btn-green').onclick = () => enterStudio('chroma');
 $('btn-ai').onclick = () => enterStudio('ai');
@@ -677,6 +680,7 @@ $('file-video').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   await useSource({ file: f });
+  personRig.visible = true;
   if (startWithFile) { startWithFile = false; await openStudio(pendingMode); }
   else if (state.mode === 'chroma') setTimeout(autoPickKey, 500);
 };
