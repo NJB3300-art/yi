@@ -65,6 +65,7 @@
 
     <input id="file-scene" type="file" accept=".glb,.gltf,.obj,.fbx,.bin,.png,.jpg,.jpeg,.webp,.ktx2" multiple hidden />
     <input id="file-sky" type="file" accept="image/*,.hdr" hidden />
+    <input id="file-video" type="file" accept="video/*" hidden />
 
     <aside id="panel" class="panel hidden">
       <div class="panel-head">
@@ -118,6 +119,10 @@
         <div class="row">
           <button id="scene-default" class="small">Default scene</button>
           <button id="show-preview" class="small">Show raw camera</button>
+        </div>
+        <div class="row">
+          <button id="use-video" class="small">Use a video file</button>
+          <button id="use-camera" class="small">Use live camera</button>
         </div>
       </div>
       <p class="hint">Desktop: WASD / arrows move, Q/E down/up, drag to look.<br />Phone: left stick moves, drag anywhere to look, Handheld uses your phone's motion.</p>

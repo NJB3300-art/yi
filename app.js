@@ -229,12 +229,69 @@ async function startCamera() {
     video: { facingMode: state.facing, width: { ideal: 1280 }, height: { ideal: 720 } },
     audio: true,
   }).catch(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: state.facing }, audio: false }));
+  cancelAnimationFrame(demoRAF);
+  video.removeAttribute('src');
   state.stream = stream;
   video.srcObject = new MediaStream(stream.getVideoTracks());
   await video.play();
   await new Promise((r) => (video.videoWidth ? r() : video.addEventListener('loadedmetadata', r, { once: true })));
   videoAspect = video.videoWidth / video.videoHeight;
   personMat.uniforms.flipX.value = $('p-mirror').checked ? 1 : 0;
+  state.lastVideoTime = -1;
+  updatePerson();
+}
+
+// fallback sources: a drawn green-screen performer, or a video file
+let demoRAF = 0;
+function demoStream() {
+  const c = document.createElement('canvas');
+  c.width = 360; c.height = 640;
+  const x = c.getContext('2d');
+  const limb = (x1, y1, x2, y2, w, col) => {
+    x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(x1, y1); x.lineTo(x2, y2); x.stroke();
+  };
+  const draw = (t) => {
+    t /= 1000;
+    const g = x.createLinearGradient(0, 0, 0, 640);
+    g.addColorStop(0, '#08b84a'); g.addColorStop(1, '#00a33c');
+    x.fillStyle = g; x.fillRect(0, 0, 360, 640);
+    const sway = Math.sin(t * 1.6) * 6, cx = 180 + sway;
+    const step = Math.sin(t * 3.2);
+    limb(cx - 18, 400, cx - 26 - step * 10, 628, 30, '#23232e');          // legs
+    limb(cx + 18, 400, cx + 26 + step * 10, 628, 30, '#23232e');
+    x.fillStyle = '#4f6df5';                                                // shirt
+    x.beginPath(); x.roundRect(cx - 52, 200, 104, 215, 26); x.fill();
+    const wave = Math.sin(t * 6) * 0.6;                                     // waving arm
+    const ex = cx + 70, ey = 230 - 50;
+    limb(cx + 44, 220, ex, ey, 24, '#4f6df5');
+    limb(ex, ey, ex + Math.sin(wave) * 60, ey - Math.cos(wave) * 60, 20, '#e0a97f');
+    limb(cx - 44, 220, cx - 62, 330 + Math.sin(t * 1.6) * 8, 24, '#4f6df5');  // other arm
+    limb(cx - 62, 330, cx - 66, 400, 20, '#e0a97f');
+    x.fillStyle = '#e0a97f'; x.beginPath(); x.arc(cx, 150, 46, 0, Math.PI * 2); x.fill(); // head
+    x.fillStyle = '#2a1a12'; x.beginPath(); x.arc(cx, 138, 48, Math.PI * 1.05, Math.PI * 1.95); x.fill(); // hair
+    x.fillStyle = '#2a1a12';
+    x.beginPath(); x.arc(cx - 16, 156, 4, 0, 7); x.arc(cx + 16, 156, 4, 0, 7); x.fill();
+    x.strokeStyle = '#2a1a12'; x.lineWidth = 3;
+    x.beginPath(); x.arc(cx, 170, 14, 0.2, Math.PI - 0.2); x.stroke();
+    demoRAF = requestAnimationFrame(draw);
+  };
+  cancelAnimationFrame(demoRAF);
+  demoRAF = requestAnimationFrame(draw);
+  return c.captureStream(30);
+}
+
+async function useSource({ stream, file }) {
+  state.stream?.getTracks().forEach((t) => t.stop());
+  if (!stream) cancelAnimationFrame(demoRAF);
+  state.stream = stream || null;
+  if (file) { video.srcObject = null; video.src = URL.createObjectURL(file); video.loop = true; }
+  else { video.removeAttribute('src'); video.srcObject = stream; }
+  await video.play().catch(() => {});
+  await new Promise((r) => (video.videoWidth ? r() : video.addEventListener('loadedmetadata', r, { once: true })));
+  videoAspect = video.videoWidth / video.videoHeight;
+  $('p-mirror').checked = false;
+  personMat.uniforms.flipX.value = 0;
   state.lastVideoTime = -1;
   updatePerson();
 }
@@ -569,12 +626,14 @@ async function enterStudio(mode) {
   $('start-msg').textContent = '';
   state.facing = $('start-facing').value;
   $('p-mirror').checked = state.facing === 'user';
+  let usingDemo = false;
   try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera API');
     await startCamera();
   } catch (e) {
-    console.error(e);
-    $('start-msg').textContent = 'Camera access is needed. Allow it in your browser settings and try again.';
-    return;
+    console.warn('Camera unavailable, using demo performer', e);
+    await useSource({ stream: demoStream() });
+    usingDemo = true;
   }
   $('start').classList.add('hidden');
   $('studio').classList.remove('hidden');
@@ -582,6 +641,7 @@ async function enterStudio(mode) {
   setMode(mode);
   if (mode === 'chroma') setTimeout(autoPickKey, 800);
   resize();
+  if (usingDemo) status('No camera here, so a demo performer is standing in. Tune → Use a video file for your own clip.', 6000);
 }
 
 $('btn-green').onclick = () => enterStudio('chroma');
@@ -618,6 +678,12 @@ $('p-face').onchange = (e) => (placement.face = e.target.checked);
 $('p-mirror').onchange = (e) => (personMat.uniforms.flipX.value = e.target.checked ? 1 : 0);
 $('p-shadow').onchange = (e) => (blob.visible = e.target.checked);
 $('c-reset').onclick = resetView;
+$('use-video').onclick = () => $('file-video').click();
+$('file-video').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (f) { await useSource({ file: f }); if (state.mode === 'chroma') setTimeout(autoPickKey, 500); }
+};
+$('use-camera').onclick = async () => { try { await startCamera(); } catch { status('Camera is not available here', 2500); } };
 $('scene-default').onclick = loadDefaultScene;
 $('show-preview').onclick = () => video.classList.toggle('preview');
 $('c-flip').onclick = async () => {
