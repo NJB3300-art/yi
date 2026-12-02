@@ -621,7 +621,7 @@ export function buildCity(renderer) {
     }
   }
   const types = makeCarTypes();
-  const paint = [0x1c1c1c, 0xdedede, 0x5a5f66, 0x2a3f66, 0x7a1a1a, 0x9a9da1, 0x234a2e, 0x6b5a3c];
+  const carPaint = [0x1c1c1c, 0xdedede, 0x5a5f66, 0x2a3f66, 0x7a1a1a, 0x9a9da1, 0x234a2e, 0x6b5a3c];
   const col = new THREE.Color();
   for (const [name, t] of Object.entries(types)) {
     const list = cars.filter((c) => (name === 'sedan' ? c.type !== 'suv' : c.type === 'suv'));
@@ -636,7 +636,7 @@ export function buildCity(renderer) {
     list.forEach((c, k) => {
       m4.compose(v.set(c.x, 0, c.z), q.setFromAxisAngle(yAxis, c.dir > 0 ? -Math.PI / 2 : Math.PI / 2), sc.set(1, 1, 1));
       body.setMatrixAt(k, m4); glass.setMatrixAt(k, m4); detail.setMatrixAt(k, m4); lamps.setMatrixAt(k, m4);
-      body.setColorAt(k, col.setHex(c.type === 'cab' ? 0xf2b705 : paint[(rnd() * paint.length) | 0]));
+      body.setColorAt(k, col.setHex(c.type === 'cab' ? 0xf2b705 : carPaint[(rnd() * carPaint.length) | 0]));
       if (c.type === 'cab') signs.setMatrixAt(si++, m4);
     });
     body.castShadow = detail.castShadow = true;
